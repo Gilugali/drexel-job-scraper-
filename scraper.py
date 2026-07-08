@@ -29,10 +29,7 @@ HANDSHAKE_URL = (
 
 # ── Drexel Careers (PageUp ATS) ────────────────────────────────────────────────
 
-DREXEL_CAREERS_URL = (
-    "https://careers.drexel.edu/en-us/listing/"
-    "?search-keyword=&job-category=student"
-)
+DREXEL_CAREERS_URL = "https://careers.drexel.edu/cw/en-us/listing/"
 
 # ── Drexel University Recreation ──────────────────────────────────────────────
 
@@ -149,7 +146,7 @@ def _fetch_handshake_api(page: Page) -> list[dict]:
 
 def search_drexel_careers(page: Page) -> list[dict]:
     """
-    Scrapes student job listings from careers.drexel.edu (PageUp ATS).
+    Scrapes job listings from careers.drexel.edu (PageUp CW ATS).
     No login required — public-facing portal.
     """
     print("[scraper] Navigating to Drexel Careers portal...")
@@ -170,13 +167,17 @@ def search_drexel_careers(page: Page) -> list[dict]:
     try:
         page.goto(DREXEL_CAREERS_URL, wait_until="load", timeout=30_000)
     except Exception:
-        page.goto("https://careers.drexel.edu/en-us/listing/", wait_until="load", timeout=30_000)
+        page.goto("https://careers.drexel.edu/cw/en-us/listing/", wait_until="load", timeout=30_000)
 
-    page.wait_for_timeout(3_000)
+    page.wait_for_timeout(4_000)
 
+    seen_ids: set[str] = set()
     jobs = []
     for data in captured:
-        jobs.extend(_parse_pageup_response(data))
+        for job in _parse_pageup_response(data):
+            if job["id"] not in seen_ids:
+                seen_ids.add(job["id"])
+                jobs.append(job)
 
     if jobs:
         print(f"[scraper] Found {len(jobs)} jobs on Drexel Careers (API).")
@@ -999,33 +1000,60 @@ def _parse_pageup_response(data) -> list[dict]:
     if isinstance(data, list):
         items = data
     elif isinstance(data, dict):
-        for key in ("jobs", "data", "results", "items", "jobList"):
+        # PageUp CW API uses various envelope keys
+        for key in ("jobs", "data", "results", "items", "jobList", "positions", "jobResults", "vacancies"):
             if key in data and isinstance(data[key], list):
                 items = data[key]
                 break
+        # PageUp CW sometimes wraps in {"data": {"jobs": [...]}}
+        if not items and isinstance(data.get("data"), dict):
+            for key in ("jobs", "results", "items", "positions"):
+                if key in data["data"] and isinstance(data["data"][key], list):
+                    items = data["data"][key]
+                    break
 
     jobs = []
     for j in items:
         if not isinstance(j, dict):
             continue
-        job_id = str(j.get("id") or j.get("jobId") or "")
+        job_id = str(
+            j.get("id") or j.get("jobId") or j.get("positionId") or
+            j.get("vacancyId") or j.get("referenceNumber") or ""
+        )
         if not job_id:
             continue
-        title = j.get("title") or j.get("jobTitle") or "Unknown"
-        url_path = j.get("url") or j.get("jobUrl") or f"/en-us/job/{job_id}/"
+        title = (
+            j.get("title") or j.get("jobTitle") or j.get("positionTitle") or
+            j.get("name") or "Unknown"
+        )
+        url_path = (
+            j.get("url") or j.get("jobUrl") or j.get("applyUrl") or
+            j.get("detailUrl") or f"/cw/en-us/job/{job_id}/"
+        )
         if not url_path.startswith("http"):
             url_path = f"https://careers.drexel.edu{url_path}"
 
         jobs.append({
             "id": f"careers_{job_id}",
             "title": title,
-            "employer": j.get("department") or j.get("organisationName") or "Drexel University",
-            "location": j.get("location") or j.get("suburb") or "Philadelphia, PA",
-            "pay_rate": "Not listed",
-            "job_type": j.get("jobCategory") or j.get("category") or "Student",
-            "posted_date": j.get("postedDate") or j.get("datePosted") or "",
-            "deadline": j.get("closingDate") or j.get("expiresAt") or "",
-            "description": (j.get("description") or j.get("summary") or "")[:1000],
+            "employer": (
+                j.get("department") or j.get("organisationName") or j.get("organisation") or
+                j.get("hiringDepartment") or j.get("businessUnit") or "Drexel University"
+            ),
+            "location": (
+                j.get("location") or j.get("suburb") or j.get("city") or
+                j.get("workLocation") or "Philadelphia, PA"
+            ),
+            "pay_rate": j.get("salary") or j.get("payRate") or j.get("salaryRange") or "Not listed",
+            "job_type": (
+                j.get("jobCategory") or j.get("category") or j.get("jobType") or
+                j.get("employmentType") or "Student"
+            ),
+            "posted_date": j.get("postedDate") or j.get("datePosted") or j.get("openDate") or "",
+            "deadline": j.get("closingDate") or j.get("expiresAt") or j.get("closeDate") or "",
+            "description": (
+                j.get("description") or j.get("summary") or j.get("shortDescription") or ""
+            )[:1000],
             "url": url_path,
             "source": "drexel_careers",
             "category": "on_campus",
@@ -1036,39 +1064,59 @@ def _parse_pageup_response(data) -> list[dict]:
 def _parse_careers_dom(page: Page) -> list[dict]:
     jobs = []
     try:
-        for sel in [".responsive-table-row", ".job-list__item", 'tr[class*="job"]', '[class*="job-card"]']:
+        # PageUp CW listing selectors (try most specific first)
+        rows = []
+        for sel in [
+            '[data-automation-id="job-result"]',
+            '[class*="job-result"]',
+            '[class*="job-card"]',
+            ".responsive-table-row",
+            ".job-list__item",
+            'tr[class*="job"]',
+            'li[class*="job"]',
+        ]:
             try:
-                page.wait_for_selector(sel, timeout=8_000)
+                page.wait_for_selector(sel, timeout=6_000)
                 rows = page.query_selector_all(sel)
                 if rows:
+                    print(f"[scraper] DOM selector matched: {sel} ({len(rows)} rows)")
                     break
             except Exception:
-                rows = []
+                pass
 
         for row in rows:
-            link = row.query_selector("a[href*='/job/']")
+            # PageUp CW uses /cw/en-us/job/<id>/ paths
+            link = row.query_selector("a[href*='/job/'], a[href*='/position/']") or row.query_selector("a")
             if not link:
                 continue
 
             href = link.get_attribute("href") or ""
-            title = link.inner_text().strip() or "Unknown"
-            m = re.search(r"/job/(\d+)", href)
+            title = link.inner_text().strip() or row.query_selector_all("*")[0].inner_text().strip() if row.query_selector_all("*") else "Unknown"
+            title = title.strip() or "Unknown"
+
+            m = re.search(r"/(?:job|position)/(\d+)", href)
             job_id = m.group(1) if m else re.sub(r"\W+", "_", title.lower())[:40]
             url = f"https://careers.drexel.edu{href}" if href.startswith("/") else href
 
+            # Try to extract employer/department, location, deadline from sibling cells
+            employer = "Drexel University"
             location = "Philadelphia, PA"
             deadline = ""
-            for cell in row.query_selector_all("td, [class*='col'], [class*='cell']"):
+            for cell in row.query_selector_all("td, [class*='col'], [class*='cell'], [class*='detail'], span, p"):
                 text = cell.inner_text().strip()
-                if re.match(r"\d{4}-\d{2}-\d{2}", text) or re.match(r"\d{2}/\d{2}/\d{4}", text):
+                if not text or text == title:
+                    continue
+                if re.match(r"\d{4}-\d{2}-\d{2}", text) or re.match(r"\d{1,2}/\d{1,2}/\d{4}", text):
                     deadline = text
-                elif text and text != title and 3 < len(text) < 60:
+                elif any(w in text.lower() for w in ["department", "college", "drexel", "library", "school of"]):
+                    employer = text
+                elif 3 < len(text) < 80:
                     location = text
 
             jobs.append({
                 "id": f"careers_{job_id}",
                 "title": title,
-                "employer": "Drexel University",
+                "employer": employer,
                 "location": location,
                 "pay_rate": "Not listed",
                 "job_type": "Student",

@@ -58,9 +58,16 @@ export function Jobs() {
   const [jobs, setJobs]                     = useState<Job[]>([])
   const [applying, setApplying]             = useState<string | null>(null)
 
+  function handleCategoryChange(cat: CategoryFilter) {
+    setCategoryFilter(cat)
+    if (cat === 'on_campus') setStatusFilter('all')
+  }
+
+  const effectiveStatus = categoryFilter === 'on_campus' ? 'all' : statusFilter
+
   const load = useCallback(() => {
-    api.jobs(statusFilter, categoryFilter, query).then(setJobs)
-  }, [statusFilter, categoryFilter, query])
+    api.jobs(effectiveStatus, categoryFilter, query).then(setJobs)
+  }, [effectiveStatus, categoryFilter, query])
 
   useEffect(() => { load() }, [load])
 
@@ -107,7 +114,7 @@ export function Jobs() {
       </div>
 
       {/* Category filter */}
-      <div className="flex gap-2 mb-2">
+      <div className={`flex gap-2 ${categoryFilter === 'on_campus' ? 'mb-5' : 'mb-2'}`}>
         {CATEGORY_FILTERS.map(f => {
           const active = categoryFilter === f.value
           const activeClass =
@@ -117,7 +124,7 @@ export function Jobs() {
           return (
             <button
               key={f.value}
-              onClick={() => setCategoryFilter(f.value)}
+              onClick={() => handleCategoryChange(f.value)}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
                 active ? activeClass : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
               }`}
@@ -130,22 +137,24 @@ export function Jobs() {
         })}
       </div>
 
-      {/* Status filter */}
-      <div className="flex gap-2 mb-5">
-        {STATUS_FILTERS.map(f => (
-          <button
-            key={f.value}
-            onClick={() => setStatusFilter(f.value)}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              statusFilter === f.value
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+      {/* Status filter — hidden for on-campus (all on-campus jobs are always shown) */}
+      {categoryFilter !== 'on_campus' && (
+        <div className="flex gap-2 mb-5">
+          {STATUS_FILTERS.map(f => (
+            <button
+              key={f.value}
+              onClick={() => setStatusFilter(f.value)}
+              className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                statusFilter === f.value
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">

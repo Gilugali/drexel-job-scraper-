@@ -19,8 +19,8 @@ export function Resume() {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    api.resume().then(setResume)
-    api.coverLetter().then(d => setCoverLetter(d.text))
+    api.resume().then(setResume).catch(() => toast('Could not reach API server'))
+    api.coverLetter().then(d => setCoverLetter(d.text)).catch(() => {})
   }, [])
 
   async function uploadFile(file: File) {
@@ -35,8 +35,9 @@ export function Resume() {
         toast('Resume uploaded successfully')
         api.resume().then(setResume)
       }
-    } catch {
-      toast('Upload failed')
+    } catch (err) {
+      console.error('[resume upload]', err)
+      toast('Upload failed — is the API server running?')
     } finally {
       setUploading(false)
     }
