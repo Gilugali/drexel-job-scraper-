@@ -41,6 +41,8 @@ app.add_middleware(
 # ── Static frontend ────────────────────────────────────────────────────────────
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+# Vite's build references its bundles at /assets, not /static/assets.
+app.mount("/assets", StaticFiles(directory=BASE_DIR / "static" / "assets"), name="assets")
 
 
 @app.get("/")
